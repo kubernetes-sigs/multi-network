@@ -17,6 +17,7 @@ limitations under the License.
 package e2e
 
 import (
+	"flag"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	apiextensionsclientset "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 	multinetworkclient "sigs.k8s.io/multi-network-api/pkg/client/clientset/versioned/typed/apis/v1alpha1"
@@ -36,9 +38,19 @@ const (
 
 var (
 	kubeClient          kubernetes.Interface
+	dynamicClient       dynamic.Interface
 	apiextensionsClient apiextensionsclientset.Interface
 	multinetworkClient  *multinetworkclient.MultinetworkV1alpha1Client
+
+	// Service account of the multi-network controller, granted access to the test resource types.
+	controllerServiceAccountName      string
+	controllerServiceAccountNamespace string
 )
+
+func init() {
+	flag.StringVar(&controllerServiceAccountName, "controller-service-account", "multi-network-controller-service-account", "Name of the service account of the multi-network controller")
+	flag.StringVar(&controllerServiceAccountNamespace, "controller-namespace", "default", "Namespace of the service account of the multi-network controller")
+}
 
 func TestE2E(t *testing.T) {
 	RegisterFailHandler(Fail)
@@ -55,6 +67,9 @@ var _ = BeforeSuite(func() {
 
 	kubeClient, err = kubernetes.NewForConfig(config)
 	Expect(err).NotTo(HaveOccurred(), "failed to create kube client")
+
+	dynamicClient, err = dynamic.NewForConfig(config)
+	Expect(err).NotTo(HaveOccurred(), "failed to create dynamic client")
 
 	apiextensionsClient, err = apiextensionsclientset.NewForConfig(config)
 	Expect(err).NotTo(HaveOccurred(), "failed to create apiextensions client")

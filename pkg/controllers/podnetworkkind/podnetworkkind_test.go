@@ -87,6 +87,7 @@ func newController(
 		apiextensionsInformerFactory.Apiextensions().V1().CustomResourceDefinitions(),
 		fakeMultiNetworkClient.MultinetworkV1alpha1().PodNetworkKinds(),
 		fakeKubeClient,
+		newFakeMetadataClient(),
 	)
 	if err != nil {
 		t.Fatal("NewPodNetworkKindController failed:", err)
@@ -522,6 +523,7 @@ func TestNewPodNetworkKindController(t *testing.T) {
 			apiextensionsInformerFactory.Apiextensions().V1().CustomResourceDefinitions(),
 			fakeMultiNetworkClient.MultinetworkV1alpha1().PodNetworkKinds(),
 			fakeKubeClient,
+			newFakeMetadataClient(),
 		)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -560,6 +562,7 @@ func TestNewPodNetworkKindController(t *testing.T) {
 			crdInformer,
 			fakeMultiNetworkClient.MultinetworkV1alpha1().PodNetworkKinds(),
 			fakeKubeClient,
+			newFakeMetadataClient(),
 		)
 		if err == nil {
 			t.Fatal("expected error, got nil")
@@ -592,6 +595,7 @@ func TestNewPodNetworkKindController(t *testing.T) {
 			apiextensionsInformerFactory.Apiextensions().V1().CustomResourceDefinitions(),
 			fakeMultiNetworkClient.MultinetworkV1alpha1().PodNetworkKinds(),
 			fakeKubeClient,
+			newFakeMetadataClient(),
 		)
 		if err == nil {
 			t.Fatal("expected error, got nil")
