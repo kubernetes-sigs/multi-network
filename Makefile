@@ -12,7 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-REGISTRY ?= ghcr.io/kubernetes-sigs
+REGISTRY ?= gcr.io/k8s-staging-networking
+IMAGE_NAME ?= multi-network-controller
+# Platforms of the released image.
+RELEASE_PLATFORMS ?= linux/amd64,linux/arm64
+# buildx builder used for all builds, created if missing. It uses the host network
+# so that it can push to a registry on localhost.
+BUILDER ?= multi-network-builder
+# Optional space-separated additional tags (e.g. "main latest").
+EXTRA_TAGS ?=
+# PUSH=true pushes the image to $(REGISTRY) instead of loading it into the local Docker.
+PUSH ?= false
 VERSION ?= $(shell git describe --dirty --tags --always 2>/dev/null)
 
 all: verify build-image
@@ -44,11 +54,26 @@ install-crds:
 	fi; \
 	kubectl apply -f "$${API_DIR}/deployment"
 
-.PHONY: .build-image
-build-image:
-	docker build -t multi-network-controller:$(VERSION) -f ./build/multi-network-controller/Dockerfile .
+ifeq ($(PUSH),true)
+IMAGE_REPO = $(REGISTRY)/$(IMAGE_NAME)
+PLATFORMS ?= $(RELEASE_PLATFORMS)
+# What to do with the built image. Set it empty to only check that the image builds.
+BUILD_OUTPUT ?= --push
+else
+IMAGE_REPO = $(IMAGE_NAME)
+# Local builds target the local platform only: a multi-arch image cannot be
+# loaded into Docker from the builder.
+PLATFORMS ?=
+BUILD_OUTPUT ?= --load
+endif
 
-.PHONY: push-image
-push-image: build-image
-	docker tag multi-network-controller:$(VERSION) $(REGISTRY)/multi-network-controller:$(VERSION)
-	docker push $(REGISTRY)/multi-network-controller:$(VERSION)
+# Builds the image, then loads it locally or pushes it to the registry (PUSH=true).
+.PHONY: build-image
+build-image:
+	docker buildx inspect $(BUILDER) >/dev/null 2>&1 || docker buildx create --name $(BUILDER) --driver-opt network=host
+	docker buildx build \
+		--builder $(BUILDER) \
+		$(if $(PLATFORMS),--platform $(PLATFORMS)) \
+		-f ./build/$(IMAGE_NAME)/Dockerfile \
+		$(foreach tag,$(VERSION) $(EXTRA_TAGS),-t $(IMAGE_REPO):$(tag)) \
+		$(BUILD_OUTPUT) .

@@ -11,7 +11,10 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-FROM golang:1.27 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27 AS build
+
+ARG TARGETOS=linux
+ARG TARGETARCH
 
 ENV GO111MODULE=on
 
@@ -24,7 +27,7 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags "-extldflags -static" -o multi-network-controller ./cmd/multi-network-controller
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags "-extldflags -static" -o multi-network-controller ./cmd/multi-network-controller
 
 FROM gcr.io/distroless/static:nonroot
 
