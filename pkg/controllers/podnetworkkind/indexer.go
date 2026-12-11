@@ -18,7 +18,7 @@ package podnetworkkind
 
 import (
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	"k8s.io/apimachinery/pkg/runtime/schema"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/multi-network-api/apis/v1alpha1"
 )
@@ -41,7 +41,7 @@ func AddCustomResourceDefinitionIndexers(indexer cache.Indexer) error {
 			if !ok {
 				return nil, nil
 			}
-			return []string{schema.GroupKind{Group: crd.Spec.Group, Kind: crd.Spec.Names.Kind}.String()}, nil
+			return []string{(&metav1.GroupKind{Group: crd.Spec.Group, Kind: crd.Spec.Names.Kind}).String()}, nil
 		},
 	})
 }

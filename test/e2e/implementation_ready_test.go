@@ -23,6 +23,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	rbacv1 "k8s.io/api/rbac/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -209,7 +210,46 @@ func buildCRD(name, group, kind, plural string) *apiextensionsv1.CustomResourceD
 	}
 }
 
+// grantControllerWatchAccess allows the multi-network controller to list and watch the objects of a resource type,
+// as required by the deletion protection of the PodNetworkKind referencing it.
+func grantControllerWatchAccess(ctx context.Context, group, plural string) {
+	name := "e2e-multi-network-controller-" + plural
+
+	_, err := kubeClient.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		Rules: []rbacv1.PolicyRule{{
+			APIGroups: []string{group},
+			Resources: []string{plural},
+			Verbs:     []string{"list", "watch"},
+		}},
+	}, metav1.CreateOptions{})
+	Expect(err).NotTo(HaveOccurred(), "failed to create ClusterRole")
+	DeferCleanup(func(ctx context.Context) {
+		_ = kubeClient.RbacV1().ClusterRoles().Delete(ctx, name, metav1.DeleteOptions{})
+	})
+
+	_, err = kubeClient.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: name},
+		RoleRef: rbacv1.RoleRef{
+			APIGroup: rbacv1.GroupName,
+			Kind:     "ClusterRole",
+			Name:     name,
+		},
+		Subjects: []rbacv1.Subject{{
+			Kind:      rbacv1.ServiceAccountKind,
+			Name:      controllerServiceAccountName,
+			Namespace: controllerServiceAccountNamespace,
+		}},
+	}, metav1.CreateOptions{})
+	Expect(err).NotTo(HaveOccurred(), "failed to create ClusterRoleBinding")
+	DeferCleanup(func(ctx context.Context) {
+		_ = kubeClient.RbacV1().ClusterRoleBindings().Delete(ctx, name, metav1.DeleteOptions{})
+	})
+}
+
 func createCRD(ctx context.Context, name, group, kind, plural string) *apiextensionsv1.CustomResourceDefinition {
+	grantControllerWatchAccess(ctx, group, plural)
+
 	crd := buildCRD(name, group, kind, plural)
 	created, err := apiextensionsClient.ApiextensionsV1().CustomResourceDefinitions().Create(ctx, crd, metav1.CreateOptions{})
 	Expect(err).NotTo(HaveOccurred())

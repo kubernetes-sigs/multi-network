@@ -27,6 +27,7 @@ import (
 	apiextensionsclientset "k8s.io/apiextensions-apiserver/pkg/client/clientset/clientset"
 	apiextensionsinformers "k8s.io/apiextensions-apiserver/pkg/client/informers/externalversions"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/klog/v2"
 	podNetworkKindClientset "sigs.k8s.io/multi-network-api/pkg/client/clientset/versioned"
@@ -84,6 +85,11 @@ func (ro *runOptions) run(ctx context.Context) error {
 		return fmt.Errorf("failed to NewForConfig: %v", err)
 	}
 
+	metadataClient, err := metadata.NewForConfig(clientCfg)
+	if err != nil {
+		return fmt.Errorf("failed to NewForConfig: %v", err)
+	}
+
 	apiextensionsClient, err := apiextensionsclientset.NewForConfig(clientCfg)
 	if err != nil {
 		return fmt.Errorf("failed to NewForConfig: %v", err)
@@ -97,6 +103,7 @@ func (ro *runOptions) run(ctx context.Context) error {
 		apiextensionsInformerFactory.Apiextensions().V1().CustomResourceDefinitions(),
 		podNetworkKindClient.MultinetworkV1alpha1().PodNetworkKinds(),
 		kubeClient,
+		metadataClient,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to create network kind controller: %v", err)
