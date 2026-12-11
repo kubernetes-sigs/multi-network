@@ -68,7 +68,7 @@ spec:
         runAsGroup: 65532
       containers:
       - name: multi-network-controller
-        image: ghcr.io/kubernetes-sigs/multi-network-controller:latest
+        image: gcr.io/k8s-staging-networking/multi-network-controller:latest
         imagePullPolicy: IfNotPresent
         securityContext:
           allowPrivilegeEscalation: false
