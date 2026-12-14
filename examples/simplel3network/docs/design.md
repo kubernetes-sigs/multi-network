@@ -6,46 +6,30 @@ Authors: [@jingjli-goog](https://github.com/jingjli-goog)
 
 This document proposes a Proof of Concept (PoC) reference implementation for secondary pod networks in a Kubernetes cluster. The PoC has two primary goals:
 
-1. **Kubernetes Network Driver (DraNet) Secondary Network Implementation:** Introduce a Dynamic Resource Allocation (DRA) secondary network implementation (`SimpleL3Network`) consistent with the Kubernetes Network Driver (KND) model and its reference implementation, DraNet ([arXiv:2506.23628](https://arxiv.org/abs/2506.23628)). In the KND model, network resources—whether physical NICs, virtual interfaces, or logical networks—are exposed as first-class schedulable Kubernetes resources via **DRA** (`resource.k8s.io/v1`), prepared ahead of pod startup via Kubelet's push-based `NodePrepareResources` hook, and attached to pod network namespaces via composable **Node Resource Interface (NRI)** runtime hooks. This architecture operates independently alongside the cluster's default CNI plugin without CNI meta-plugins (such as Multus), sequential CNI chaining, or container-scoped Device Plugins.
+1. **Kubernetes Network Driver (KND) Secondary Network Implementation:** Introduce a Dynamic Resource Allocation (DRA) secondary network implementation (`SimpleL3Network`) following the Kubernetes Network Driver (KND) model ([arXiv:2506.23628](https://arxiv.org/abs/2506.23628)). In the KND model, network resources—whether physical NICs, virtual interfaces, or logical networks—are exposed as first-class schedulable Kubernetes resources via **DRA** (`resource.k8s.io/v1`), prepared ahead of pod startup via Kubelet's push-based `NodePrepareResources` hook, and attached to pod network namespaces via composable **Node Resource Interface (NRI)** runtime hooks. This architecture operates independently alongside the cluster's default CNI plugin without CNI meta-plugins (such as Multus), sequential CNI chaining, or container-scoped Device Plugins.
 2. **`PodNetworkKind` API Integration & Conformance:** Build directly on the upstream [`PodNetworkKind` API](https://github.com/kubernetes-sigs/multi-network-api) (`multinetwork.networking.x-k8s.io/v1alpha1`, [design doc](https://github.com/kubernetes-sigs/multi-network-api/blob/main/docs/pod-network-kind.md) and [API PR #7](https://github.com/kubernetes-sigs/multi-network-api/pull/7)) and satisfy all `PodNetworkKind` requirements for resource categorization, `ResourceSlice` attribute advertisement, `ResourceClaim` network selection, and standardized `ResourceClaim` device status reporting ([KEP-4817](https://github.com/kubernetes/enhancements/blob/master/keps/sig-node/4817-resource-claim-device-status/README.md)).
 
 In this design, a cluster-scoped Custom Resource Definition called `SimpleL3Network` defines a secondary L3 pod network backed by a secondary host network interface (`eth-a`) on participating nodes, while the cluster's default CNI (`kindnet`) continues managing primary pod networking (`eth0`):
 
-- Cluster administrators install a `PodNetworkKind` object referencing the `SimpleL3Network` Group/Kind. The upstream [`multi-network-controller`](https://github.com/kubernetes-sigs/multi-network) reconciles `PodNetworkKind` status (`ImplementationTypeReady`), and the `PodNetworkKind` specification also defines deletion protection via the `multinetwork.networking.x-k8s.io/pod-network-kind-protection` finalizer *(note: the initial `multi-network-controller` implementation enforces CRD/discovery existence and `TypeConflict`, while finalizer-based deletion protection is tracked as follow-up work upstream)*.
-- A DraNet-style node daemon (`simplel3network.example.com`) runs as a DaemonSet on each node, combining a host network inventory watcher (`netdb`), a DRA kubelet plugin, and an NRI runtime plugin to advertise `SimpleL3Network` attachments via `ResourceSlices`, prepare claims during `NodePrepareResources`, attach `veth` interfaces into pod network namespaces during `RunPodSandbox`, program L3 host and pod routes over the secondary interface, and report attachment metadata in `ResourceClaim` device status.
+- Cluster administrators install a `PodNetworkKind` object referencing the `SimpleL3Network` Group/Kind, which is reconciled by the upstream [`multi-network-controller`](https://github.com/kubernetes-sigs/multi-network).
+- A KND node daemon (`simplel3network.example.com`) runs as a DaemonSet on each node, combining a host network inventory watcher (`netdb`), a DRA kubelet plugin, and an NRI runtime plugin to advertise `SimpleL3Network` attachments via `ResourceSlices`, prepare claims during `NodePrepareResources`, attach `veth` interfaces into pod network namespaces during `RunPodSandbox`, program L3 host and pod routes over the secondary interface, and report attachment metadata in `ResourceClaim` device status.
 
 ## Specs
 
 ### PodNetworkKind Registration
 
-`PodNetworkKind` (`multinetwork.networking.x-k8s.io/v1alpha1`) is a cluster-scoped resource installed by the cluster administrator together with a pod network implementation to register an implementation-defined resource type (by API `group` and `kind`) as a Kubernetes-recognized pod network kind:
+`SimpleL3Network` registers with the cluster via a `PodNetworkKind` object referencing its CRD Group/Kind. See the upstream [`PodNetworkKind` specification](https://github.com/kubernetes-sigs/multi-network-api/blob/main/docs/pod-network-kind.md) for API semantics, lifecycle rules, status conditions, optional `default` naming, and deletion protection:
 
 ```yaml
 apiVersion: multinetwork.networking.x-k8s.io/v1alpha1
 kind: PodNetworkKind
 metadata:
   name: simplel3network
-  finalizers:
-  - multinetwork.networking.x-k8s.io/pod-network-kind-protection
 spec:
   implementationType:
     group: simplel3network.example.com
     kind: SimpleL3Network
-status:
-  conditions:
-  - type: ImplementationTypeReady
-    status: "True"
-    reason: Compliant
-    message: "The resource type referenced by implementationType exists and is ready."
-    lastTransitionTime: "2026-11-09T00:00:00Z"
 ```
-
-Key `PodNetworkKind` lifecycle rules enforced by CRD CEL validation and `multi-network-controller` ([`docs/pod-network-kind.md#implementation`](https://github.com/kubernetes-sigs/multi-network-api/blob/main/docs/pod-network-kind.md#implementation), [`apis/v1alpha1/types.go`](https://github.com/kubernetes-sigs/multi-network-api/blob/main/apis/v1alpha1/types.go)):
-
-- **Immutability:** `spec.implementationType` is immutable once created (enforced via CEL `self == oldSelf`).
-- **1:1 Group/Kind Uniqueness:** Multiple `PodNetworkKind` objects cannot validly reference the same Group/Kind; any newer duplicate receives `ImplementationTypeReady=False` with reason `TypeConflict`.
-- **Deletion Protection (Spec vs. Current Controller):** The `PodNetworkKind` spec defines `multinetwork.networking.x-k8s.io/pod-network-kind-protection` to block deletion while any `SimpleL3Network` object exists in the cluster. The current `multi-network-controller` reconciles `ResourceTypeNotFound` and `TypeConflict` and does not yet attach the deletion-protection finalizer.
-- **Optional `default` Singleton:** A cluster administrator may alternatively name this `PodNetworkKind` `default` (`metadata.name: default`) so higher-level ecosystem APIs or generic `DeviceClasses` can resolve unqualified network references to `SimpleL3Network` ([`docs/pod-network-kind.md#default-podnetworkkind`](https://github.com/kubernetes-sigs/multi-network-api/blob/main/docs/pod-network-kind.md#default-podnetworkkind)). Because of the 1:1 `ImplementationType` uniqueness rule, a cluster installs either `simplel3network` or `default` for `SimpleL3Network`, not both simultaneously.
 
 ### SimpleL3Network CRD
 
@@ -217,7 +201,7 @@ This PoC runs on a multi-node **Kind** (`kind.x-k8s.io/v1alpha4`) cluster hosted
 | Primary Pod Network (Default) | Pod `eth0` | `10.244.0.0/16` | `kindnet` CNI |
 | Cluster Services | Virtual IP | `10.96.0.0/12` | `kube-proxy` |
 | Secondary Node Underlay | Node `eth-a` | `10.1.1.0/24` | Docker (`mn-secondary-net` bridge) |
-| Secondary Pod Network (`blue-network`) | Pod `net1` | `192.168.1.0/24` | `SimpleL3Network` DraNet Driver |
+| Secondary Pod Network (`blue-network`) | Pod `net1` | `192.168.1.0/24` | `SimpleL3Network` KND Driver |
 
 - **Kubernetes & Container Runtime Settings:**
   - Kubernetes 1.35+ (`resource.k8s.io/v1` GA; upstream `multi-network-api` targets `k8s.io/api v0.37`).
@@ -227,9 +211,9 @@ This PoC runs on a multi-node **Kind** (`kind.x-k8s.io/v1alpha4`) cluster hosted
     - `DRAConsumableCapacity: true` (enables `allowMultipleAllocations: true` so multiple pods on the same node can share a `SimpleL3Network` device, and supports `capacity` in the IPAM Appendix)
   - Containerd NRI enabled on all nodes via `containerdConfigPatches` (`[plugins."io.containerd.nri.v1.nri"] disable = false`).
 
-## SimpleL3Network DraNet Driver
+## SimpleL3Network KND Driver
 
-In accordance with the **Kubernetes Network Driver (KND) / DraNet** architecture ([arXiv:2506.23628](https://arxiv.org/abs/2506.23628)), `SimpleL3Network` separates resource scheduling and slow preparation (via DRA) from fast container sandbox attachment (via NRI), operating completely alongside `kindnet` without CNI chaining. While upstream [`kubernetes-sigs/dranet`](https://github.com/kubernetes-sigs/dranet) primarily moves dedicated physical or RDMA NICs exclusively into pod namespaces, the KND paper explicitly generalizes the same DRA + NRI model to virtual and logical network attachments; `SimpleL3Network` applies this pattern to shared L3 `veth` attachments multiplexed over the node's secondary interface (`eth-a`).
+In accordance with the **Kubernetes Network Driver (KND)** architecture ([arXiv:2506.23628](https://arxiv.org/abs/2506.23628)), `SimpleL3Network` separates resource scheduling and slow preparation (via DRA) from fast container sandbox attachment (via NRI), operating completely alongside `kindnet` without CNI chaining. Applying the KND DRA + NRI model to virtual and logical network attachments, `SimpleL3Network` multiplexes shared L3 `veth` attachments over the node's secondary interface (`eth-a`).
 
 A single node-level DaemonSet binary (`simplel3network-driver`, driver name `simplel3network.example.com`) integrates three subsystems:
 
@@ -266,7 +250,7 @@ flowchart LR
    - Matches local secondary interfaces against `SimpleL3Network.spec.nodeInterfaceName` when the corresponding `PodNetworkKind` has `ImplementationTypeReady=True`.
 2. **Preparation — DRA Kubelet Plugin (`kubeletplugin`):**
    - Publishes node-scoped `ResourceSlice` objects advertising available `SimpleL3Network` devices with standard `PodNetworkKind` attributes.
-   - Implements Kubelet's `NodePrepareResources` (`PrepareResourceClaims`) and `NodeUnprepareResources` (`UnprepareResourceClaims`) gRPC hooks. Following DraNet's push model, `NodePrepareResources` enforces 1:1 Pod-to-Claim ownership via `claim.status.reservedFor` (filtering `APIGroup == "" && Resource == "pods"`), validates the allocated `ResourceClaim`, extracts embedded `opaque` parameters (`ips`, `interfaceName`), and stores the prepared per-pod device configuration locally **before** the container runtime starts the sandbox, keeping API lookups and slow validation out of the time-sensitive runtime hook.
+   - Implements Kubelet's `NodePrepareResources` (`PrepareResourceClaims`) and `NodeUnprepareResources` (`UnprepareResourceClaims`) gRPC hooks. Following KND's push model, `NodePrepareResources` enforces 1:1 Pod-to-Claim ownership via `claim.status.reservedFor` (filtering `APIGroup == "" && Resource == "pods"`), validates the allocated `ResourceClaim`, extracts embedded `opaque` parameters (`ips`, `interfaceName`), and stores the prepared per-pod device configuration locally **before** the container runtime starts the sandbox, keeping API lookups and slow validation out of the time-sensitive runtime hook.
 3. **Attachment & Configuration — NRI Runtime Plugin (`containerd/nri`):**
    - Subscribes to containerd's `RunPodSandbox`, `StopPodSandbox`, `RemovePodSandbox`, and `Synchronize` lifecycle hooks.
    - During pod startup, `containerd` first executes `kindnet` (CNI) to configure `eth0` and the pod's default route, and then invokes NRI `RunPodSandbox`. Our NRI handler looks up the pre-cached configuration for the Pod UID, creates the secondary `veth` pair (`net1` inside the pod netns ↔ deterministic `sl3<12-hex>` in the host root netns), configures secondary IP and subnet routes without disturbing `eth0`, and asynchronously updates `ResourceClaim.status.devices[]`.
@@ -435,7 +419,7 @@ sequenceDiagram
   participant MNC as multi-network-controller
   participant Sched as K8s Scheduler
   participant CNI as kindnet CNI (eth0)
-  participant Driver as SimpleL3Network DraNet Driver (eth-a)
+  participant Driver as SimpleL3Network KND Driver (eth-a)
 
   Admin->>API: 1. Install SimpleL3Network CRD, PodNetworkKind, DeviceClass
   MNC->>API: 2. Verify CRD & set ImplementationTypeReady=True on PodNetworkKind
@@ -486,7 +470,7 @@ spec:
   subnet: 192.168.1.0/24
 ```
 
-4. **(`SimpleL3Network` DraNet Driver)** Detects secondary interface `eth-a` (`10.1.1.4`) on `kind-worker1`, installs the `POSTROUTING` masquerade exemption and sysctls for `eth-a`, and publishes the node `ResourceSlice`:
+4. **(`SimpleL3Network` KND Driver)** Detects secondary interface `eth-a` (`10.1.1.4`) on `kind-worker1`, installs the `POSTROUTING` masquerade exemption and sysctls for `eth-a`, and publishes the node `ResourceSlice`:
 
 ```yaml
 apiVersion: resource.k8s.io/v1
@@ -561,7 +545,7 @@ spec:
 ```
 
 6. **(Kubernetes Scheduler)** Matches `blue-network-claim` against `kind-worker1-simplel3network` via `simple-l3-net-deviceclass` and the CEL selector, records the allocation in `ResourceClaim.status.allocation`, and schedules `work-pod` onto `kind-worker1`.
-7. **(Kubelet + `kindnet` + DraNet Driver)**
+7. **(Kubelet + `kindnet` + KND Driver)**
    - Kubelet calls `NodePrepareResources` on `simplel3network-driver`, which validates and caches the claim config for `work-pod`'s UID.
    - Containerd creates the pod sandbox network namespace, invokes `kindnet` CNI to set up primary `eth0` (`10.244.1.x`) and `0.0.0.0/0`, and then invokes NRI `RunPodSandbox` on `simplel3network-driver`.
    - `simplel3network-driver` creates the secondary `veth` pair (`net1` ↔ `inf-a1`), configures `192.168.1.10/32` and `192.168.1.0/24` routes on `net1` plus `192.168.1.10/32 dev inf-a1 scope host` in the root namespace, and updates `ResourceClaim.status.devices[]` (`data.podNetwork` and `networkData`). Peer worker nodes observe the `ResourceClaim` status and program `192.168.1.10/32 via 10.1.1.4 dev eth-a`.
@@ -598,7 +582,7 @@ The implementation is considered successful when all of the following pass:
 
 ## Detailed Design
 
-This section decomposes the `SimpleL3Network` DraNet PoC into concrete Go modules, specifies the public methods and external Kubernetes/runtime APIs implemented by each module, and details how every required action (including status updates, RBAC wiring, `ResourceSlice` publication, NRI sandbox attachment, and cross-node routing) is carried out. *(Service and Gateway API roadmap components are intentionally excluded from this detailed design.)*
+This section decomposes the `SimpleL3Network` KND PoC into concrete Go modules, specifies the public methods and external Kubernetes/runtime APIs implemented by each module, and details how every required action (including status updates, RBAC wiring, `ResourceSlice` publication, NRI sandbox attachment, and cross-node routing) is carried out. *(Service and Gateway API roadmap components are intentionally excluded from this detailed design.)*
 
 ### Module Breakdown
 
@@ -686,7 +670,7 @@ Discovers host network interfaces and correlates them with `SimpleL3Network` and
 
 #### 3. `pkg/store` (`PodConfigStore`)
 
-Decouples Kubelet's DRA preparation lifecycle (`NodePrepareResources` / `NodeUnprepareResources`) from containerd's time-sensitive NRI runtime hooks (`RunPodSandbox` / `StopPodSandbox`), persisting state across DaemonSet restarts (mirroring DraNet's bbolt store).
+Decouples Kubelet's DRA preparation lifecycle (`NodePrepareResources` / `NodeUnprepareResources`) from containerd's time-sensitive NRI runtime hooks (`RunPodSandbox` / `StopPodSandbox`), persisting state across DaemonSet restarts in a local bbolt store.
 
 - **Public Types:**
   - `DeviceConfig`: Captures everything NRI needs with zero API calls—`Claim types.NamespacedName`, `ClaimUID types.UID`, `Pool string`, `DeviceName string`, `ShareID *string`, `PodNetworkKindName string`, `PodNetworkName string`, `HostInterfaceName string`, `HostVethName string`, `PodInterfaceName string`, `PodIP string`, `Subnet string`, `PodMAC string`, `FallbackIP bool`.
@@ -916,12 +900,12 @@ sysctl -w net.ipv4.ip_forward=1
 1. **(Cluster Admin)** Deploys Kind with `kindnet` (`eth0`) and secondary bridge (`eth-a`), and installs `PodNetworkKind` (`simplel3network`), `DeviceClass` (`simple-l3-net-deviceclass`), `SimpleL3Network` CRD, `multi-network-controller`, Node IPAM Controller, and `simplel3network-driver`.
 2. **(User / Admin)** Creates `SimpleL3Network` (`blue-network` on `eth-a`) and `ClusterCIDR` (`blue-network-cidrs` annotated with `podNetworkKind: simplel3network` and `podNetwork: blue-network`, `ipv4: 192.168.0.0/16`, `perNodeHostBits: 8`).
 3. **(Node IPAM Controller)** Initializes CIDR allocation state for `(simplel3network, blue-network)`. No pod CIDRs are allocated yet.
-4. **(`SimpleL3Network` DraNet Driver)** Discovers `eth-a` on `kind-worker1` and publishes `ResourceSlice` (`kind-worker1-simplel3network`) with `capacity.ips.value: "0"`.
+4. **(`SimpleL3Network` KND Driver)** Discovers `eth-a` on `kind-worker1` and publishes `ResourceSlice` (`kind-worker1-simplel3network`) with `capacity.ips.value: "0"`.
 5. **(Node IPAM Controller)** Observes `kind-worker1-simplel3network`, allocates `192.168.1.0/24` to `kind-worker1`, and writes `networking.kubernetes.io/podCIDRs: '["192.168.1.0/24"]'` to the `ResourceSlice` annotations (and updates `ClusterCIDR` `pod-cidrs`).
-6. **(`SimpleL3Network` DraNet Driver)** Observes the pod CIDR annotation, updates `capacity.ips.value` in `ResourceSlice` (e.g., `"254"`), and programs peer subnet routes (`192.168.x.0/24 via <peer-node-ip> dev eth-a`) for all peer nodes connected to `blue-network`.
+6. **(`SimpleL3Network` KND Driver)** Observes the pod CIDR annotation, updates `capacity.ips.value` in `ResourceSlice` (e.g., `"254"`), and programs peer subnet routes (`192.168.x.0/24 via <peer-node-ip> dev eth-a`) for all peer nodes connected to `blue-network`.
 7. **(User)** Creates `ResourceClaim` (`blue-network-claim` requesting `capacity.requests.ips: "1"`) and `Pod` (`work-pod`).
 8. **(Kubernetes Scheduler)** Matches `DeviceClass`, CEL selector, and `ips` capacity on `kind-worker1`, allocates the device with `consumedCapacity.ips: "1"`, and schedules `work-pod`.
-9. **(Kubelet + `kindnet` + DraNet Driver)** `NodePrepareResources` allocates `192.168.1.10/32` from `192.168.1.0/24`, `kindnet` configures primary `eth0`, NRI `RunPodSandbox` attaches `net1` ↔ `inf-a1` and programs routes, and `simplel3network-driver` updates `ResourceClaim.status.devices[]`:
+9. **(Kubelet + `kindnet` + KND Driver)** `NodePrepareResources` allocates `192.168.1.10/32` from `192.168.1.0/24`, `kindnet` configures primary `eth0`, NRI `RunPodSandbox` attaches `net1` ↔ `inf-a1` and programs routes, and `simplel3network-driver` updates `ResourceClaim.status.devices[]`:
 
 ```yaml
 apiVersion: resource.k8s.io/v1
