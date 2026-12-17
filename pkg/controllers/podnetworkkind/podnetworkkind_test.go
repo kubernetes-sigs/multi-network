@@ -92,6 +92,7 @@ func newController(
 		fakeMultiNetworkClient.MultinetworkV1alpha1().PodNetworkKinds(),
 		ruleWatcher,
 		fakeKubeClient,
+		newFakeMetadataClient(),
 	)
 	if err != nil {
 		t.Fatal("NewPodNetworkKindController failed:", err)
@@ -530,6 +531,7 @@ func TestNewPodNetworkKindController(t *testing.T) {
 			fakeMultiNetworkClient.MultinetworkV1alpha1().PodNetworkKinds(),
 			ruleWatcher,
 			fakeKubeClient,
+			newFakeMetadataClient(),
 		)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -571,6 +573,7 @@ func TestNewPodNetworkKindController(t *testing.T) {
 			fakeMultiNetworkClient.MultinetworkV1alpha1().PodNetworkKinds(),
 			ruleWatcher,
 			fakeKubeClient,
+			newFakeMetadataClient(),
 		)
 		if err == nil {
 			t.Fatal("expected error, got nil")
@@ -606,6 +609,7 @@ func TestNewPodNetworkKindController(t *testing.T) {
 			fakeMultiNetworkClient.MultinetworkV1alpha1().PodNetworkKinds(),
 			ruleWatcher,
 			fakeKubeClient,
+			newFakeMetadataClient(),
 		)
 		if err == nil {
 			t.Fatal("expected error, got nil")

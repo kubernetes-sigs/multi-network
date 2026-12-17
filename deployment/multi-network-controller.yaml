@@ -22,7 +22,7 @@ rules:
   verbs: ["watch"]
 - apiGroups: ["multinetwork.networking.x-k8s.io"]
   resources: ["podnetworkkinds"]
-  verbs: ["watch"]
+  verbs: ["watch", "patch"]
 - apiGroups: ["multinetwork.networking.x-k8s.io"]
   resources: ["podnetworkkinds/status"]
   verbs: ["update"]

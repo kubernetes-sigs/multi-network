@@ -61,43 +61,20 @@ var _ = Describe("PodNetworkKind ImplementationTypeReady Condition", func() {
 			})
 
 			By("waiting for ImplementationTypeReady=False with reason ResourceTypeNotFound")
-			Eventually(func(g Gomega) {
-				updated, err := multinetworkClient.PodNetworkKinds().Get(ctx, pnkName, metav1.GetOptions{})
-				g.Expect(err).NotTo(HaveOccurred())
-				cond := meta.FindStatusCondition(updated.Status.Conditions, v1alpha1.PodNetworkKindConditionImplementationTypeReady)
-				g.Expect(cond).NotTo(BeNil(), "ImplementationTypeReady condition not found")
-				g.Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-				g.Expect(cond.Reason).To(Equal(v1alpha1.PodNetworkKindReasonResourceTypeNotFound))
-				g.Expect(cond.Message).To(Equal("Resource Type not found"))
-			}).WithContext(ctx).WithTimeout(Timeout).WithPolling(Polling).Should(Succeed())
+			expectImplementationTypeReady(ctx, pnkName, metav1.ConditionFalse, v1alpha1.PodNetworkKindReasonResourceTypeNotFound, "Resource Type not found")
 
 			By("creating the compliant Resource Type")
 			createCRD(ctx, resourceTypeName, group, kind, plural)
 
 			By("waiting for ImplementationTypeReady to turn True with reason Compliant")
-			Eventually(func(g Gomega) {
-				updated, err := multinetworkClient.PodNetworkKinds().Get(ctx, pnkName, metav1.GetOptions{})
-				g.Expect(err).NotTo(HaveOccurred())
-				cond := meta.FindStatusCondition(updated.Status.Conditions, v1alpha1.PodNetworkKindConditionImplementationTypeReady)
-				g.Expect(cond).NotTo(BeNil(), "ImplementationTypeReady condition not found")
-				g.Expect(cond.Status).To(Equal(metav1.ConditionTrue))
-				g.Expect(cond.Reason).To(Equal(v1alpha1.PodNetworkKindReasonCompliant))
-			}).WithContext(ctx).WithTimeout(Timeout).WithPolling(Polling).Should(Succeed())
+			expectImplementationTypeReady(ctx, pnkName, metav1.ConditionTrue, v1alpha1.PodNetworkKindReasonCompliant, "")
 
 			By("deleting the Resource Type to make the condition unmet again")
 			err = apiextensionsClient.ApiextensionsV1().CustomResourceDefinitions().Delete(ctx, resourceTypeName, metav1.DeleteOptions{})
 			Expect(err).NotTo(HaveOccurred())
 
 			By("waiting for ImplementationTypeReady to turn back False with reason ResourceTypeNotFound")
-			Eventually(func(g Gomega) {
-				updated, err := multinetworkClient.PodNetworkKinds().Get(ctx, pnkName, metav1.GetOptions{})
-				g.Expect(err).NotTo(HaveOccurred())
-				cond := meta.FindStatusCondition(updated.Status.Conditions, v1alpha1.PodNetworkKindConditionImplementationTypeReady)
-				g.Expect(cond).NotTo(BeNil(), "ImplementationTypeReady condition not found")
-				g.Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-				g.Expect(cond.Reason).To(Equal(v1alpha1.PodNetworkKindReasonResourceTypeNotFound))
-				g.Expect(cond.Message).To(Equal("Resource Type not found"))
-			}).WithContext(ctx).WithTimeout(Timeout).WithPolling(Polling).Should(Succeed())
+			expectImplementationTypeReady(ctx, pnkName, metav1.ConditionFalse, v1alpha1.PodNetworkKindReasonResourceTypeNotFound, "Resource Type not found")
 		})
 	})
 
@@ -132,44 +109,19 @@ var _ = Describe("PodNetworkKind ImplementationTypeReady Condition", func() {
 			})
 
 			By("waiting for ImplementationTypeReady=False with reason MissingRBAC")
-			Eventually(func(g Gomega) {
-				updated, err := multinetworkClient.PodNetworkKinds().Get(ctx, pnkName, metav1.GetOptions{})
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(updated.Status.Conditions).NotTo(BeEmpty())
-
-				cond := meta.FindStatusCondition(updated.Status.Conditions, v1alpha1.PodNetworkKindConditionImplementationTypeReady)
-				g.Expect(cond).NotTo(BeNil(), "ImplementationTypeReady condition not found")
-				g.Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-				g.Expect(cond.Reason).To(Equal(v1alpha1.PodNetworkKindReasonMissingRBAC))
-				g.Expect(cond.Message).To(Equal("Insufficient permissions to access the Resources"))
-			}).WithContext(ctx).WithTimeout(Timeout).WithPolling(Polling).Should(Succeed())
+			expectImplementationTypeReady(ctx, pnkName, metav1.ConditionFalse, v1alpha1.PodNetworkKindReasonMissingRBAC, "Insufficient permissions to access the Resources")
 
 			By("granting RBAC permissions to the controller")
 			grantRBAC(ctx, rbacName, group, plural)
 
 			By("waiting for ImplementationTypeReady to turn True with reason Compliant")
-			Eventually(func(g Gomega) {
-				updated, err := multinetworkClient.PodNetworkKinds().Get(ctx, pnkName, metav1.GetOptions{})
-				g.Expect(err).NotTo(HaveOccurred())
-				cond := meta.FindStatusCondition(updated.Status.Conditions, v1alpha1.PodNetworkKindConditionImplementationTypeReady)
-				g.Expect(cond).NotTo(BeNil(), "ImplementationTypeReady condition not found")
-				g.Expect(cond.Status).To(Equal(metav1.ConditionTrue))
-				g.Expect(cond.Reason).To(Equal(v1alpha1.PodNetworkKindReasonCompliant))
-			}).WithContext(ctx).WithTimeout(Timeout).WithPolling(Polling).Should(Succeed())
+			expectImplementationTypeReady(ctx, pnkName, metav1.ConditionTrue, v1alpha1.PodNetworkKindReasonCompliant, "")
 
 			By("revoking RBAC permissions to make the condition unmet again")
 			deleteRBAC(ctx, rbacName)
 
 			By("waiting for ImplementationTypeReady to turn back False with reason MissingRBAC")
-			Eventually(func(g Gomega) {
-				updated, err := multinetworkClient.PodNetworkKinds().Get(ctx, pnkName, metav1.GetOptions{})
-				g.Expect(err).NotTo(HaveOccurred())
-				cond := meta.FindStatusCondition(updated.Status.Conditions, v1alpha1.PodNetworkKindConditionImplementationTypeReady)
-				g.Expect(cond).NotTo(BeNil(), "ImplementationTypeReady condition not found")
-				g.Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-				g.Expect(cond.Reason).To(Equal(v1alpha1.PodNetworkKindReasonMissingRBAC))
-				g.Expect(cond.Message).To(Equal("Insufficient permissions to access the Resources"))
-			}).WithContext(ctx).WithTimeout(Timeout).WithPolling(Polling).Should(Succeed())
+			expectImplementationTypeReady(ctx, pnkName, metav1.ConditionFalse, v1alpha1.PodNetworkKindReasonMissingRBAC, "Insufficient permissions to access the Resources")
 		})
 	})
 
@@ -209,14 +161,7 @@ var _ = Describe("PodNetworkKind ImplementationTypeReady Condition", func() {
 			})
 
 			By("waiting for the older PodNetworkKind to become Compliant")
-			Eventually(func(g Gomega) {
-				updated, err := multinetworkClient.PodNetworkKinds().Get(ctx, pnkOlderName, metav1.GetOptions{})
-				g.Expect(err).NotTo(HaveOccurred())
-				cond := meta.FindStatusCondition(updated.Status.Conditions, v1alpha1.PodNetworkKindConditionImplementationTypeReady)
-				g.Expect(cond).NotTo(BeNil())
-				g.Expect(cond.Status).To(Equal(metav1.ConditionTrue))
-				g.Expect(cond.Reason).To(Equal(v1alpha1.PodNetworkKindReasonCompliant))
-			}).WithContext(ctx).WithTimeout(Timeout).WithPolling(Polling).Should(Succeed())
+			expectImplementationTypeReady(ctx, pnkOlderName, metav1.ConditionTrue, v1alpha1.PodNetworkKindReasonCompliant, "")
 
 			By("creating the second (newer) PodNetworkKind referencing the same GroupKind")
 			pnkNewer := &v1alpha1.PodNetworkKind{
@@ -232,14 +177,7 @@ var _ = Describe("PodNetworkKind ImplementationTypeReady Condition", func() {
 			})
 
 			By("waiting for the newer PodNetworkKind to report TypeConflict")
-			Eventually(func(g Gomega) {
-				updated, err := multinetworkClient.PodNetworkKinds().Get(ctx, pnkNewerName, metav1.GetOptions{})
-				g.Expect(err).NotTo(HaveOccurred())
-				cond := meta.FindStatusCondition(updated.Status.Conditions, v1alpha1.PodNetworkKindConditionImplementationTypeReady)
-				g.Expect(cond).NotTo(BeNil())
-				g.Expect(cond.Status).To(Equal(metav1.ConditionFalse))
-				g.Expect(cond.Reason).To(Equal(v1alpha1.PodNetworkKindReasonTypeConflict))
-			}).WithContext(ctx).WithTimeout(Timeout).WithPolling(Polling).Should(Succeed())
+			expectImplementationTypeReady(ctx, pnkNewerName, metav1.ConditionFalse, v1alpha1.PodNetworkKindReasonTypeConflict, "Another PodNetworkKind already references the same ImplementationType")
 
 			By("verifying the older PodNetworkKind remains Compliant")
 			older, err := multinetworkClient.PodNetworkKinds().Get(ctx, pnkOlderName, metav1.GetOptions{})
@@ -254,18 +192,28 @@ var _ = Describe("PodNetworkKind ImplementationTypeReady Condition", func() {
 			Expect(err).NotTo(HaveOccurred())
 
 			By("waiting for the remaining PodNetworkKind to become Compliant")
-			Eventually(func(g Gomega) {
-				updated, err := multinetworkClient.PodNetworkKinds().Get(ctx, pnkNewerName, metav1.GetOptions{})
-				g.Expect(err).NotTo(HaveOccurred())
-				cond := meta.FindStatusCondition(updated.Status.Conditions, v1alpha1.PodNetworkKindConditionImplementationTypeReady)
-				g.Expect(cond).NotTo(BeNil())
-				g.Expect(cond.Status).To(Equal(metav1.ConditionTrue))
-				g.Expect(cond.Reason).To(Equal(v1alpha1.PodNetworkKindReasonCompliant))
-			}).WithContext(ctx).WithTimeout(Timeout).WithPolling(Polling).Should(Succeed())
+			expectImplementationTypeReady(ctx, pnkNewerName, metav1.ConditionTrue, v1alpha1.PodNetworkKindReasonCompliant, "")
 		})
 	})
 })
 
+// expectImplementationTypeReady waits for the ImplementationTypeReady condition reported by the controller,
+// which indicates the PodNetworkKind has been reconciled.
+func expectImplementationTypeReady(ctx context.Context, name string, status metav1.ConditionStatus, reason, message string) {
+	GinkgoHelper()
+	Eventually(func(g Gomega) {
+		pnk, err := multinetworkClient.PodNetworkKinds().Get(ctx, name, metav1.GetOptions{})
+		g.Expect(err).NotTo(HaveOccurred())
+		cond := meta.FindStatusCondition(pnk.Status.Conditions, v1alpha1.PodNetworkKindConditionImplementationTypeReady)
+		g.Expect(cond).NotTo(BeNil(), "ImplementationTypeReady condition not found")
+		g.Expect(cond.Status).To(Equal(status))
+		g.Expect(cond.Reason).To(Equal(reason))
+		g.Expect(cond.Message).To(Equal(message))
+	}).WithContext(ctx).WithTimeout(Timeout).WithPolling(Polling).Should(Succeed())
+}
+
+// grantRBAC allows the multi-network controller to list and watch the objects of a resource type,
+// as required for the PodNetworkKind referencing it to be ready and protected against deletion.
 func grantRBAC(ctx context.Context, name, group, resource string) {
 	cr := &rbacv1.ClusterRole{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
@@ -273,7 +221,7 @@ func grantRBAC(ctx context.Context, name, group, resource string) {
 			{
 				APIGroups: []string{group},
 				Resources: []string{resource},
-				Verbs:     []string{"list"},
+				Verbs:     []string{"list", "watch"},
 			},
 		},
 	}
@@ -290,8 +238,8 @@ func grantRBAC(ctx context.Context, name, group, resource string) {
 		Subjects: []rbacv1.Subject{
 			{
 				Kind:      "ServiceAccount",
-				Name:      "multi-network-controller-service-account",
-				Namespace: "default",
+				Name:      controllerServiceAccountName,
+				Namespace: controllerServiceAccountNamespace,
 			},
 		},
 	}
